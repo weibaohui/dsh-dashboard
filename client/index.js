@@ -28,6 +28,7 @@ const { CanvasRenderer } = require('echarts/renderers')
 const { GridStack } = require('gridstack')
 const { compileFormula } = require('./formula.js')
 const { closeMainPanel, loadErrorMessage, renderLoadFailure } = require('./failure.js')
+const { createPagesSync } = require('./pages-sync.js')
 
 echarts.use([
   LineChart, BarChart, PieChart, HeatmapChart,
@@ -1561,6 +1562,7 @@ function GridCanvas({ page, editing, theme, onLayoutChange, renderCard }) {
   const containerRef = React.useRef(null)
   const gridRef = React.useRef(null)
   const layoutRef = React.useRef(null)
+  const programmaticSyncRef = React.useRef(false)
   // grid.on('change') 在挂载时注册一次，闭包会过期：经 ref 取最新回调
   const notifyRef = React.useRef(onLayoutChange)
   React.useEffect(() => { notifyRef.current = onLayoutChange })
@@ -1580,6 +1582,7 @@ function GridCanvas({ page, editing, theme, onLayoutChange, renderCard }) {
     }, containerRef.current)
     gridRef.current = grid
     const onChange = (_evt, nodes) => {
+      if (programmaticSyncRef.current) return
       if (!Array.isArray(nodes)) return
       for (const n of nodes) {
         if (!n || !n.id) continue
@@ -1599,6 +1602,30 @@ function GridCanvas({ page, editing, theme, onLayoutChange, renderCard }) {
   React.useEffect(() => {
     if (gridRef.current) { try { gridRef.current.setStatic(!editing) } catch { /* ignore */ } }
   }, [editing])
+
+  // 保存失败回滚（程序化布局快照）时，把 page.layout 同步回 GridStack 引擎与
+  // layoutRef，避免引擎残留失败布局被下次拖拽再次提交。用户拖拽触发的 change
+  // 先更新 layoutRef 再乐观保存，此时两者一致，本 effect 直接跳过。
+  React.useEffect(() => {
+    const grid = gridRef.current
+    const engineLayout = layoutRef.current
+    if (!grid || !engineLayout) return
+    const target = page.layout
+    const same = engineLayout.length === target.length && target.every((t) => {
+      const cur = engineLayout.find((x) => x.i === t.i)
+      return !!cur && cur.x === t.x && cur.y === t.y && cur.w === t.w && cur.h === t.h
+    })
+    if (same) return
+    programmaticSyncRef.current = true
+    grid.batchUpdate(true)
+    for (const t of target) {
+      const node = grid.engine.nodes.find((n) => n.id === t.i)
+      if (node && node.el) grid.update(node.el, { x: t.x, y: t.y, w: t.w, h: t.h })
+    }
+    grid.batchUpdate(false)
+    layoutRef.current = target.map((it) => ({ ...it }))
+    setTimeout(() => { programmaticSyncRef.current = false }, 0)
+  }, [page.layout])
 
   return React.createElement('div', {
     ref: containerRef,
@@ -1833,12 +1860,19 @@ function DashboardPanel({ variant, onClose }) {
     window.__dshDashboardDrill = (d) => setModal({ kind: 'drill', drill: d })
   })
   const theme = useTheme()
-  const saveTimer = React.useRef(null)
+  const pagesSyncRef = React.useRef(null)
+  if (!pagesSyncRef.current) {
+    pagesSyncRef.current = createPagesSync({
+      put: (next) => api('PUT', '/pages', { pages: next }),
+      onPages: (next) => setPages(next),
+      onError: (e) => setErr('保存失败：' + String(e.message || e)),
+    })
+  }
 
   const refreshAll = React.useCallback(() => {
     clearDataCache()
-    api('GET', '/pages').then((r) => {
-      setPages(r.pages)
+    return pagesSyncRef.current.refresh(() => api('GET', '/pages')).then((r) => {
+      if (!r) return
       setActiveId((cur) => (cur && r.pages.some((p) => p.id === cur) ? cur : r.pages[0] && r.pages[0].id))
     }).catch((e) => setErr(loadErrorMessage(e)))
   }, [])
@@ -1867,14 +1901,12 @@ function DashboardPanel({ variant, onClose }) {
     return () => { stop = true }
   }, [refreshAll])
 
+  React.useEffect(() => () => { pagesSyncRef.current && pagesSyncRef.current.flush() }, [])
+
   const page = pages && (pages.find((p) => p.id === activeId) || pages[0])
 
   const persistPages = React.useCallback((next) => {
-    setPages(next)
-    if (saveTimer.current) clearTimeout(saveTimer.current)
-    saveTimer.current = setTimeout(() => {
-      api('PUT', '/pages', { pages: next }).catch((e) => setErr('保存失败：' + String(e.message || e)))
-    }, 700)
+    pagesSyncRef.current.update(next)
   }, [])
 
   const onLayoutChange = (layout) => {
@@ -1913,7 +1945,6 @@ function DashboardPanel({ variant, onClose }) {
     })
     persistPages(next)
     setModal(null)
-    refreshAll()
   }
   const addPage = () => {
     const id = 'page-' + Date.now().toString(36)
@@ -1936,8 +1967,9 @@ function DashboardPanel({ variant, onClose }) {
   const resetPages = async () => {
     if (!confirm('恢复出厂预设页？自定义页面会丢失。')) return
     try {
+      await pagesSyncRef.current.flush()
       const r = await api('POST', '/pages/reset')
-      setPages(r.pages)
+      pagesSyncRef.current.adopt(r.pages)
       setActiveId(r.pages[0].id)
       clearDataCache()
     } catch (e) { setErr(String(e.message || e)) }
