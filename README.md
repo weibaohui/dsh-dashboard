@@ -146,7 +146,7 @@ dsh plugin --profile web add @weibaohui/dsh-dashboard -w
 
 - **扫描器**：会话日志是「多帧 zstd 拼接容器」（宿主每批次 append 一帧），node:zlib 的一次性解压与解压流都只解第一帧——必须结构化扫帧（按帧格式跳步，不解压块）后逐帧 `zstdDecompressSync`；按文件 mtime 增量，130 个文件全量 4s
 - **事实表**：每行 = 会话 × 本地日，聚合出全部榜单与趋势；`storageDomain`（域 `dsh_dashboard`）持久化 + 内存缓存；存储域打开失败（如重启窗口期被占用）自动退化内存模式并在 `/api/status` 标注
-- **host**：`inject ['webServer','connection','storageDomain']`，全部路由走 `connection.requestRejection` 信任栅栏；配置（页面/价格表/入口）与事实同域分表
+- **host**：`inject ['webServer','connection','storageDomain']`；路由按 DSH 0.3 鉴权契约声明 `auth: 'required'` 并校验 handler 尾参 owner peer，旧宿主回退 `connection.requestRejection`，拒绝统一返回非空 JSON；配置（页面/价格表/入口）与事实同域分表
 - **client**：`slots` 双入口挂载——`sidebar.panellist`（order -100 置顶图标）+ `main` 主面板（`variant:'panel'`，JS 钉高使 wrap 自身滚动），`settings.section`（`variant:'settings'`，跟随弹窗滚动）；ECharts + gridstack 由 esbuild 构建期内联，React 是宿主平台模块
 - **响应头**：全部 API 带 `Cache-Control: no-store`，保证写后读一致
 
@@ -179,7 +179,7 @@ dsh plugin --profile web add @weibaohui/dsh-dashboard -w
 
 ```bash
 npm run check          # 语法检查（src + client + formula）
-npm test               # 20 项离线测试（fold 分类/聚合/公式求值/下钻/校验）
+npm test               # 42 项离线测试（fold/公式/鉴权契约/失败态/下钻/校验）
 npm run build:client   # esbuild 打包 echarts + gridstack + formula → client/bundle.js
 ```
 
@@ -199,7 +199,8 @@ link 安装的实例改完源码：host 改动重启 `dsh web`，client 改动 `
 
 | 插件版本 | 适配 dsh 版本 | 备注 |
 |---------|--------------|------|
-| 0.1.2 | 0.1.7-rc.2 | 布局编辑交互完善：8 向缩放手柄（边框/四角方向光标）、标题移动光标、保存布局按钮，当前验证版本 |
+| 0.3.0 | 0.3.0-rc.4 | 当前版本（2026-12-25 实测）；适配 DSH 0.3 宿主鉴权契约：`auth: 'required'` + owner peer，旧宿主回退 `requestRejection`，拒绝统一非空 JSON；主面板加载失败页新增关闭入口，目录加载失败不再吞错；离线测试 42 项 |
+| 0.1.2 | 0.1.7-rc.2 | 布局编辑交互完善：8 向缩放手柄（边框/四角方向光标）、标题移动光标、保存布局按钮 |
 | 0.1.1 | 0.1.7-rc.2 | 新增输入/时长/子代理统计与 11 种新图类（堆叠柱/树图/桑基/河流/雷达/平行坐标/箱线/K线/直方/仪表） |
 | 0.1.0 | 0.1.7-rc.2 | 首个版本 |
 
