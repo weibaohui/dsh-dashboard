@@ -27,6 +27,7 @@ const {
 const { CanvasRenderer } = require('echarts/renderers')
 const { GridStack } = require('gridstack')
 const { compileFormula } = require('./formula.js')
+const { closeMainPanel, loadErrorMessage, renderLoadFailure } = require('./failure.js')
 
 echarts.use([
   LineChart, BarChart, PieChart, HeatmapChart,
@@ -1783,7 +1784,7 @@ function PricingModal({ onClose, onSaved }) {
 }
 
 // ── 主面板 ──────────────────────────────────────────────────────────────────
-function DashboardPanel({ variant }) {
+function DashboardPanel({ variant, onClose }) {
   const [pages, setPages] = React.useState(null)
   const [activeId, setActiveId] = React.useState(null)
   const [editing, setEditing] = React.useState(false)
@@ -1839,13 +1840,13 @@ function DashboardPanel({ variant }) {
     api('GET', '/pages').then((r) => {
       setPages(r.pages)
       setActiveId((cur) => (cur && r.pages.some((p) => p.id === cur) ? cur : r.pages[0] && r.pages[0].id))
-    }).catch((e) => setErr('页面加载失败：' + String(e.message || e)))
+    }).catch((e) => setErr(loadErrorMessage(e)))
   }, [])
 
   React.useEffect(() => {
     injectCss()
     refreshAll()
-    api('GET', '/catalog').then(setCatalog).catch(() => {})
+    api('GET', '/catalog').then(setCatalog).catch((e) => setErr(loadErrorMessage(e)))
     api('GET', '/projects').then((r) => setProjects(r.projects || [])).catch(() => {})
     let stop = false
     const poll = async () => {
@@ -1958,8 +1959,8 @@ function DashboardPanel({ variant }) {
 
   if (!pages || !catalog) {
     return React.createElement('div', { className: 'dshd-wrap' + (theme.dark ? ' dshd-dark' : ''), ref: wrapRef },
-      React.createElement('div', { style: { padding: 20, opacity: 0.6 } }, '仪表盘加载中…'),
-      err && React.createElement('div', { className: 'dshd-err', style: { padding: '0 20px' } }, err))
+      !err && React.createElement('div', { style: { padding: 20, opacity: 0.6 } }, '仪表盘加载中…'),
+      err && renderLoadFailure(React, err, variant === 'panel' ? onClose : undefined))
   }
 
   const scanLabel = status
@@ -2141,7 +2142,7 @@ module.exports = {
       )))
       disposers.push(slots.inject('main', () => slots.register(
         { name: 'main', key: SLOT_ID },
-        () => React.createElement(DashboardPanel, { variant: 'panel' }),
+        () => React.createElement(DashboardPanel, { variant: 'panel', onClose: () => closeMainPanel(ctx) }),
       )))
     }
     function registerSettings() {
