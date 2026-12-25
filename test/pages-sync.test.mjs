@@ -122,6 +122,82 @@ test('PUT 失败：回滚到上次确认持久化的快照并提示错误', asyn
   assert.deepEqual(errors, ['HTTP 500'])
 })
 
+test('回读必须等最新写入链完成：A PUT 在飞行中排队 B 时不读到 A 覆盖 B', async () => {
+  let stored = makePages(7)
+  let ui = null
+  const errors = []
+  const putGate = deferred()
+  let calls = 0
+  const sync = createPagesSync({
+    put: async (pages) => {
+      calls += 1
+      if (calls === 1) {
+        await putGate.promise
+        stored = clone(pages)
+        return
+      }
+      stored = clone(pages)
+    },
+    onPages: (pages) => { ui = pages },
+    onError: (e) => errors.push(e),
+    debounceMs: 5,
+  })
+  await sync.refresh(async () => ({ pages: clone(stored) }))
+
+  // 保存 A 后立即 refresh（先 flush 等 A PUT）
+  sync.update(makePages(8))
+  const pendingRefresh = sync.refresh(async () => ({ pages: clone(stored) }))
+  // A 仍在飞行中时又保存 B，且 B 的防抖定时器在 A 完成前触发并入队
+  await new Promise((r) => setTimeout(r, 0))
+  sync.update(makePages(9))
+  await new Promise((r) => setTimeout(r, 10))
+  putGate.resolve()
+  await pendingRefresh
+
+  assert.equal(cardCount(ui), 9, '回读不得用 A 的结果覆盖 B 的乐观状态')
+  assert.equal(cardCount(stored), 9, 'B 应最终落盘')
+  assert.deepEqual(errors, [])
+})
+
+test('成功 PUT 后以服务端规范化结果为已确认快照，失败回滚不复活被截断的标题', async () => {
+  const truncate = (title) => title.slice(0, 8)
+  let stored = makePages(7)
+  let ui = null
+  const errors = []
+  let calls = 0
+  const sync = createPagesSync({
+    put: async (pages) => {
+      calls += 1
+      if (calls === 1) {
+        const cleaned = clone(pages)
+        cleaned[0].title = truncate(cleaned[0].title)
+        stored = clone(cleaned)
+        return { ok: true, pages: cleaned }
+      }
+      throw new Error('HTTP 500')
+    },
+    onPages: (pages) => { ui = pages },
+    onError: (e) => errors.push(String((e && e.message) || e)),
+    debounceMs: 5,
+  })
+  await sync.refresh(async () => ({ pages: clone(stored) }))
+
+  const longTitle = '标题超长会被服务端截断的页面标题示例'
+  const next8 = makePages(8)
+  next8[0].title = longTitle
+  sync.update(next8)
+  await sync.flush()
+
+  const next9 = makePages(9)
+  next9[0].title = longTitle
+  sync.update(next9)
+  await sync.flush()
+
+  assert.equal(ui[0].title, truncate(longTitle), '回滚应恢复服务端确认的规范化标题')
+  assert.equal(cardCount(ui), 8, '回滚应恢复上一次成功保存的卡片数')
+  assert.deepEqual(errors, ['HTTP 500'])
+})
+
 test('连续编辑：防抖合并为一次 PUT，发送最新状态（删除卡片/排序/改名同路径）', async () => {
   const server = fakeServer(makePages(7))
   let ui = null

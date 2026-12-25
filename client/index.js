@@ -1562,6 +1562,7 @@ function GridCanvas({ page, editing, theme, onLayoutChange, renderCard }) {
   const containerRef = React.useRef(null)
   const gridRef = React.useRef(null)
   const layoutRef = React.useRef(null)
+  const programmaticSyncRef = React.useRef(false)
   // grid.on('change') 在挂载时注册一次，闭包会过期：经 ref 取最新回调
   const notifyRef = React.useRef(onLayoutChange)
   React.useEffect(() => { notifyRef.current = onLayoutChange })
@@ -1581,6 +1582,7 @@ function GridCanvas({ page, editing, theme, onLayoutChange, renderCard }) {
     }, containerRef.current)
     gridRef.current = grid
     const onChange = (_evt, nodes) => {
+      if (programmaticSyncRef.current) return
       if (!Array.isArray(nodes)) return
       for (const n of nodes) {
         if (!n || !n.id) continue
@@ -1600,6 +1602,30 @@ function GridCanvas({ page, editing, theme, onLayoutChange, renderCard }) {
   React.useEffect(() => {
     if (gridRef.current) { try { gridRef.current.setStatic(!editing) } catch { /* ignore */ } }
   }, [editing])
+
+  // 保存失败回滚（程序化布局快照）时，把 page.layout 同步回 GridStack 引擎与
+  // layoutRef，避免引擎残留失败布局被下次拖拽再次提交。用户拖拽触发的 change
+  // 先更新 layoutRef 再乐观保存，此时两者一致，本 effect 直接跳过。
+  React.useEffect(() => {
+    const grid = gridRef.current
+    const engineLayout = layoutRef.current
+    if (!grid || !engineLayout) return
+    const target = page.layout
+    const same = engineLayout.length === target.length && target.every((t) => {
+      const cur = engineLayout.find((x) => x.i === t.i)
+      return !!cur && cur.x === t.x && cur.y === t.y && cur.w === t.w && cur.h === t.h
+    })
+    if (same) return
+    programmaticSyncRef.current = true
+    grid.batchUpdate(true)
+    for (const t of target) {
+      const node = grid.engine.nodes.find((n) => n.id === t.i)
+      if (node && node.el) grid.update(node.el, { x: t.x, y: t.y, w: t.w, h: t.h })
+    }
+    grid.batchUpdate(false)
+    layoutRef.current = target.map((it) => ({ ...it }))
+    setTimeout(() => { programmaticSyncRef.current = false }, 0)
+  }, [page.layout])
 
   return React.createElement('div', {
     ref: containerRef,

@@ -46,10 +46,12 @@ function createPagesSync({ put, onPages, onError, debounceMs = 700, setTimer = s
     chain = chain.then(async () => {
       if (disposed || batch.version <= savedVersion) return
       try {
-        await put(batch.pages)
+        const saved = await put(batch.pages)
         if (disposed || batch.version <= savedVersion) return
         savedVersion = batch.version
-        committed = batch.pages
+        const pages = Array.isArray(saved) ? saved : (saved && saved.pages)
+        committed = pages === undefined ? batch.pages : pages
+        if (batch.version === version) emit(committed)
       } catch (e) {
         if (disposed || batch.version <= savedVersion) return
         if (batch.version === version) {
@@ -83,16 +85,18 @@ function createPagesSync({ put, onPages, onError, debounceMs = 700, setTimer = s
   }
 
   async function refresh(fetchPages) {
-    // 先等待未落盘的本地修改写完（flush 期间若又产生新修改，继续下一轮）
-    while (pending || timer || savedVersion !== version) {
+    // 先等待未落盘的本地修改写完；等待期间可能又有新修改（防抖触发把新 PUT
+    // 排到写入链上），必须继续等最新的写入链完成后再回读，避免读到中间旧状态。
+    for (;;) {
       if (timer) {
         clearTimer(timer)
         timer = null
       }
       if (pending) enqueue()
-      await chain
+      const current = chain
+      await current
       if (disposed) return null
-      if (!pending && !timer) break
+      if (chain === current && !pending && !timer) break
     }
     const startVersion = version
     const result = await fetchPages()
