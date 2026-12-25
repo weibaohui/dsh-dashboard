@@ -22,6 +22,10 @@ function closeMainPanel(ctx) {
 }
 
 /** 失败态：展示错误文字，并提供主面板关闭入口（设置页内不显示）。 */
+function loadErrorMessage(error) {
+  return '页面加载失败：' + String((error && error.message) || error)
+}
+
 function renderLoadFailure(React, err, onClose) {
   const children = [
     React.createElement('span', { key: 'err', style: { flex: 1 } }, err),
@@ -29,14 +33,16 @@ function renderLoadFailure(React, err, onClose) {
   if (typeof onClose === 'function') {
     children.push(React.createElement('button', {
       key: 'close',
+      type: 'button',
       className: 'dshd-btn',
       onClick: onClose,
     }, '关闭'))
   }
   return React.createElement('div', {
     className: 'dshd-err',
+    role: 'alert',
     style: { padding: '0 20px', display: 'flex', alignItems: 'center', gap: 8 },
   }, ...children)
 }
 
-module.exports = { closeMainPanel, renderLoadFailure }
+module.exports = { closeMainPanel, loadErrorMessage, renderLoadFailure }

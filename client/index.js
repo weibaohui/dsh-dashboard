@@ -27,7 +27,7 @@ const {
 const { CanvasRenderer } = require('echarts/renderers')
 const { GridStack } = require('gridstack')
 const { compileFormula } = require('./formula.js')
-const { closeMainPanel, renderLoadFailure } = require('./failure.js')
+const { closeMainPanel, loadErrorMessage, renderLoadFailure } = require('./failure.js')
 
 echarts.use([
   LineChart, BarChart, PieChart, HeatmapChart,
@@ -1840,13 +1840,13 @@ function DashboardPanel({ variant, onClose }) {
     api('GET', '/pages').then((r) => {
       setPages(r.pages)
       setActiveId((cur) => (cur && r.pages.some((p) => p.id === cur) ? cur : r.pages[0] && r.pages[0].id))
-    }).catch((e) => setErr('页面加载失败：' + String(e.message || e)))
+    }).catch((e) => setErr(loadErrorMessage(e)))
   }, [])
 
   React.useEffect(() => {
     injectCss()
     refreshAll()
-    api('GET', '/catalog').then(setCatalog).catch(() => {})
+    api('GET', '/catalog').then(setCatalog).catch((e) => setErr(loadErrorMessage(e)))
     api('GET', '/projects').then((r) => setProjects(r.projects || [])).catch(() => {})
     let stop = false
     const poll = async () => {
